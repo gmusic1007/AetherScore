@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import Cadre, { Attente } from '../components/Cadre';
 import Gravure from '../components/Gravure';
 import Lecteur from '../components/Lecteur';
+import Observations from '../components/Observations';
 import Verrou from '../components/Verrou';
 import { useEtagere } from '../utils/etagere';
 import { enPoids, useGmusic } from '../utils/gmusic';
@@ -62,6 +63,8 @@ const CompositionPage: React.FC = () => {
                   </li>
                 </ul>
               </section>
+              {/* Servie sans le service de l'étagère, la page n'a personne à qui répondre. */}
+              {etagere?.personne !== undefined && <Observations slug={entree.slug} />}
             </>
           )}
         </>

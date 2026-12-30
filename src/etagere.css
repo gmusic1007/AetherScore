@@ -67,6 +67,32 @@ a.jouer:hover { color: var(--saule); }
 .emporter li { display: grid; grid-template-columns: 6.8rem minmax(0, 1fr) auto; gap: 0 1rem; align-items: center; border-top: 1px solid var(--portee); }
 .emporter a { font: 700 1.15rem/1 var(--titre); padding: 1rem 0 .85rem; }
 
+.observations { margin-top: 2.6rem; }
+.observations h2 { font: 700 1.7rem/1.1 var(--titre); margin: 0; }
+.observations ul { list-style: none; margin: .8rem 0 0; padding: 0; }
+.observations li { border-top: 1px solid var(--portee); padding: .9rem 0 .7rem; }
+.observations li p { margin: .2rem 0 0; max-width: 36em; }
+.observations .a-part { padding-left: .9rem; border-left: 3px solid var(--portee); }
+.observations .obs-qui strong { font: 700 1.05rem/1.2 var(--titre); }
+.observations .obs-qui span { color: var(--encre-douce); }
+.observations .obs-qui span::before { content: "· "; }
+.observations .obs-texte { white-space: pre-wrap; overflow-wrap: anywhere; }
+.observations li a { display: inline-block; padding: .45rem 0; }
+.note { font-size: 1rem; color: var(--encre-douce); }
+.note .lien { margin-right: 1rem; }
+.ecrire { margin: 1.2rem 0 0; padding-top: 1.2rem; border-top: 1px solid var(--portee); max-width: 40rem; }
+.ecrire label { display: block; font: 700 1.05rem/1.2 var(--titre); margin-bottom: .35rem; }
+.ecrire textarea, .ecrire input[type="number"] { width: 100%; font: inherit; color: var(--encre); background: var(--feuille);
+  border: 1px solid var(--encre-douce); border-radius: 3px; padding: .6rem .7rem; }
+.ecrire textarea { display: block; resize: vertical; }
+.ecrire input[type="number"] { max-width: 8rem; min-height: 2.9rem; }
+.ecrire input[type="file"] { width: 100%; font: 400 1rem/1.4 var(--texte); color: var(--encre); min-height: 2.9rem; padding: .5rem 0; }
+.ecrire .deux { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 1rem 2rem; margin: 1rem 0 .4rem; align-items: end; }
+.ecrire .deux > div { align-self: start; }
+.ecrire .note { margin: .5rem 0 0; }
+.ecrire .erreur { margin: .8rem 0; }
+.jouer:disabled { opacity: .6; cursor: default; }
+
 .documents { margin-top: clamp(2.2rem, 6vw, 3.4rem); }
 .documents p { margin: .6rem 0 0; }
 .documents ul { margin: .6rem 0 0; padding-left: 1.1rem; }
@@ -75,6 +101,7 @@ a.jouer:hover { color: var(--saule); }
 .pied p { margin: 0; padding-top: 1rem; border-top: 6px double var(--portee); font-size: 1rem; color: var(--encre-douce); }
 
 @media (max-width: 34rem) {
+  .ecrire .deux { grid-template-columns: minmax(0, 1fr); }
   .lecteur { grid-template-columns: auto 1fr; }
   .lecteur input { grid-column: 1 / -1; grid-row: 2; }
   .temps { justify-self: end; }
