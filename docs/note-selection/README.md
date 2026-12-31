@@ -96,3 +96,42 @@ The layout was widened too: the notation column is now 3/5 of the width
   composition file into the app.
 - Decide whether the prototype graduates: merge, deploy to the shelf, and
   whether single-note audio is wanted.
+
+## Dynamics editing — pp to ff (2026-12-31, after Gérico tried Berceuse)
+
+Gérico tried to change the pp on the low A to ff and the box had no way to
+say it: typing "!ff!A,,2" was silently swallowed (the dynamic in the typed
+text was dropped, the note was unchanged, Confirm stayed disabled and the
+hint wrongly said "Previewing"), and typing bare "ff" reads as two F notes
+in ABC, so confirming it replaced the note with one F and left !pp! in
+place. Clicking the "pp" marking itself did nothing.
+
+Now the box has a Loudness list with the full abcjs dynamics dictionary
+(pppp, ppp, pp, p, mp, mf, f, ff, fff, ffff, sfz, plus None to remove it),
+so pp becomes ff with one tap. The typed form works too: "!ff!A,,2" and
+"!ff!" alone both change only the loudness, the note stays. A bare "ff" is
+rejected with a message that points at the list or the !ff! form, because
+on its own it reads as F notes. The hint never says "Previewing" when
+nothing is previewing. The other kept marks (!fermata! and friends) are
+listed with a × button to remove one. Clicking a rendered dynamic marking
+("pp" under the staff) now selects its note: abcjs reports the marking as
+el_type "dynamicDecoration" with no character range (it is only selectable
+when renderAbc is given selectTypes), so the note is resolved through the
+parsed tune — the marking carries voice, line and measure, and the note in
+that voice and measure carries the same decoration. Two details that
+tripped the work: the engraver counts lines once per tune.lines entry,
+title lines included, so the line indexes tune.lines directly; and a
+dynamic marking has no pitches of its own, so the resolved note's pitches
+are carried through or the box would say "pitch rest".
+
+- `test-note-selection-dynamics.mjs` — headless-Chrome test: dropdown
+  pp to ff and back, typed "!ff!A,,2" and "!ff!" alone, bare "ff" and
+  "!zzz!" rejected, no-preview-when-unchanged, clicking a pp marking,
+  removing a !fermata! with ×, Loudness None, desktop and iPhone size.
+  51/51 checks pass on Berceuse; the 20/20 fix checks and the 14/14 seed
+  regression checks still pass.
+- The test helper's note search used to re-fetch a filtered target list,
+  which dropped notes scrolled out of view and drifted its index, so the
+  last notes of the piece (the Coda fermatas) were never clicked. It now
+  scrolls each target into the centre and reads its coordinates in a
+  separate step, from the same unfiltered list.

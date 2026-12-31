@@ -21,6 +21,9 @@ interface PartEditorProps {
 // Fix 2026-12-30: a note's labels and marks (chord symbols, dynamics) are
 // split off the note token on selection and carried through untouched, so
 // changing a note can never delete them. The box edits the note only.
+// Dynamics 2026-12-31: the loudness is a control of its own (Loudness list,
+// or !ff! typed with the note); the full abcjs dynamics dictionary is
+// available, and the other kept marks can be removed with ×.
 // The existing editor, capsule and shelf behaviour is untouched.
 // ---------------------------------------------------------------------------
 
@@ -31,6 +34,8 @@ interface SelectedNote {
   prefix: string; // labels and marks in front of the note, e.g. "Am(add9)" !mp!
   noteToken: string; // the note itself, e.g. A2 — the only part the reader edits
   suffix: string; // anything after the note, e.g. > or ) — kept verbatim
+  dynamic: string | null; // the loudness on this note, e.g. "pp", or null
+  decorations: string[]; // other !...! marks on the note, kept and removable
   pitchNames: string; // e.g. "E" or "C E G" for a chord, "rest" for a rest
   measure: number | null; // 1-based, as shown to the reader
   voice: number | null; // 1-based, as shown to the reader
@@ -42,6 +47,121 @@ const NOTE_TOKEN = String.raw`[_=^]{0,2}[A-Ga-gz][',]*${DURATION}`;
 const CHORD_TOKEN = String.raw`\[(?:[_=^]{0,2}[A-Ga-gz][',]*\s*)+\]${DURATION}`;
 // One ABC note, chord or rest, optionally tied: ^C2, _B, =E, C, D2, z8, [CEG]2, C-
 const NOTE_SNIPPET_RE = new RegExp(`^(?:${NOTE_TOKEN}|${CHORD_TOKEN})-?$`);
+
+// --- Dynamics (ABC 2.1 / abcjs 6.x) ---------------------------------------
+// Dynamics are !...! decorations. Gérico tried to change pp to ff and the
+// box had no way to say it: typing "!ff!A,,2" was silently swallowed (the
+// dynamic in the typed text was dropped, the note was unchanged, Confirm
+// stayed disabled and the hint wrongly said "Previewing"), and typing bare
+// "ff" reads as two F notes in ABC, so confirming it replaced the note with
+// one F and left !pp! in place. The dynamic is now a control of its own:
+// a Loudness list in the box, and the typed form !ff! is understood too.
+// Other !...! decorations abcjs knows (hairpins, articulations, ornaments,
+// bows, fingerings) are listed as kept; a known one can be removed from the
+// box with its × button. Dynamics are the only ones edited here.
+const DYNAMICS = ['pppp', 'ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff', 'ffff', 'sfz'] as const;
+const KNOWN_DECORATIONS = [
+  ...DYNAMICS,
+  'crescendo(', 'crescendo)', 'diminuendo(', 'diminuendo)', '<(', '<)', '>(', '>)',
+  'staccato', 'tenuto', 'accent', 'marcato', 'fermata', 'trill', 'mordent',
+  'lowermordent', 'uppermordent', 'pralltriller', 'upbow', 'downbow', 'breath',
+  'coda', 'segno', 'open', 'thumb', 'slide', 'turn', 'arpeggio',
+  '0', '1', '2', '3', '4', '5',
+];
+
+// Pull the dynamic out of a prefix: the first known dynamic token wins;
+// everything else stays verbatim, in place.
+function extractDynamic(prefix: string): { dynamic: string | null; rest: string } {
+  let dynamic: string | null = null;
+  const rest = prefix.replace(/!([A-Za-z]+)!/g, (match, name: string) => {
+    if (dynamic === null && (DYNAMICS as readonly string[]).includes(name.toLowerCase())) {
+      dynamic = name.toLowerCase();
+      return '';
+    }
+    return match;
+  });
+  return { dynamic, rest };
+}
+
+// Put a dynamic back in front of the note: strip any old dynamic, then
+// append the new one at the end of the prefix, right before the note.
+function prefixWithDynamic(prefix: string, dynamic: string | null): string {
+  const { rest } = extractDynamic(prefix);
+  return dynamic ? rest + `!${dynamic}!` : rest;
+}
+
+// The !...! tokens in a prefix that are NOT the dynamic — shown as kept,
+// each removable from the box with its × button.
+function keptDecorations(prefix: string): string[] {
+  const { rest } = extractDynamic(prefix);
+  return [...new Set(rest.match(/![^!]+!/g) || [])];
+}
+
+// A click on a rendered dynamic marking (the "pp" under the staff) reaches
+// the listener as el_type "dynamicDecoration" with no character range —
+// abcjs only makes notes selectable by default, so renderAbc is given
+// selectTypes ['note', 'dynamicDecoration']. The marking carries its voice,
+// line and measure in the analysis, and the parsed tune carries the same
+// decoration on its note, so resolve the note that way. Null when the note
+// cannot be found, and the click is then ignored.
+function resolveNoteForDynamic(
+  abc: string,
+  analysis: any,
+  name: string,
+): { startChar: number; endChar: number; pitchNames: string } | null {
+  if (
+    !analysis ||
+    typeof analysis.voice !== 'number' ||
+    typeof analysis.line !== 'number' ||
+    typeof analysis.measure !== 'number' ||
+    !name
+  ) {
+    return null;
+  }
+  let tunes: any[];
+  try {
+    tunes = abcjs.parseOnly(abc);
+  } catch {
+    return null;
+  }
+  const tune = tunes[0];
+  if (!tune || !tune.lines) return null;
+  // The engraver counts lines once per tune.lines entry, title lines
+  // included (draw.js), so analysis.line indexes tune.lines directly —
+  // not the music lines only.
+  const line = tune.lines[analysis.line];
+  if (!line || !line.staff) return null;
+  const voices = line.staff.flatMap((s: any) => s.voices || []);
+  const elements = voices[analysis.voice];
+  if (!elements) return null;
+  const wanted = name.toLowerCase();
+  let measure = 0;
+  for (const el of elements) {
+    if (!el) continue;
+    if (el.el_type === 'bar') {
+      measure++;
+      continue;
+    }
+    if (measure !== analysis.measure) continue;
+    if (
+      el.el_type === 'note' &&
+      Array.isArray(el.decoration) &&
+      el.decoration.some((d: any) => String(d).toLowerCase() === wanted) &&
+      typeof el.startChar === 'number' &&
+      typeof el.endChar === 'number'
+    ) {
+      return {
+        startChar: el.startChar,
+        endChar: el.endChar,
+        pitchNames:
+          el.pitches && el.pitches.length > 0
+            ? el.pitches.map((p: any) => p.name).join(' ')
+            : 'rest',
+      };
+    }
+  }
+  return null;
+}
 
 // --- Fix (2026-12-30): keep the labels and marks. --------------------------
 // abcjs reports a clicked note's character range WITH the annotations and
@@ -101,16 +221,25 @@ function isValidAbc(abc: string): boolean {
   }
 }
 
-// Rebuild the tune with only the note token replaced: the labels and
-// marks around it (sel.prefix / sel.suffix) are carried through verbatim.
+// Rebuild the tune: the note token is replaced, the dynamic is replaced
+// with the chosen one (or dropped when null), and any decorations the
+// reader removed with × are taken out. Everything else around the note
+// (sel.prefix / sel.suffix) is carried through verbatim.
 function buildCandidate(
   abc: string,
   sel: SelectedNote,
   newNote: string,
+  newDynamic: string | null,
+  removedMarks: string[] = [],
 ): string {
+  let prefix = prefixWithDynamic(sel.prefix, newDynamic);
+  for (const mark of removedMarks) {
+    const i = prefix.indexOf(mark);
+    if (i >= 0) prefix = prefix.slice(0, i) + prefix.slice(i + mark.length);
+  }
   return (
     abc.slice(0, sel.startChar) +
-    sel.prefix +
+    prefix +
     newNote +
     sel.suffix +
     abc.slice(sel.endChar)
@@ -135,6 +264,8 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
   const [draftValid, setDraftValid] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [previewAbc, setPreviewAbc] = useState<string | null>(null);
+  const [draftDynamic, setDraftDynamic] = useState<string | null>(null);
+  const [removedMarks, setRemovedMarks] = useState<string[]>([]);
   const selectionRef = useRef<SelectedNote | null>(null);
   const noteClickedRef = useRef(false);
   const previewTimerRef = useRef<number | undefined>(undefined);
@@ -174,6 +305,8 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
     setDraftValid(false);
     setDraftError(null);
     setPreviewAbc(null);
+    setDraftDynamic(null);
+    setRemovedMarks([]);
     if (notationRef.current) {
       notationRef.current
         .querySelectorAll('.abcjs-note-selected')
@@ -226,6 +359,7 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
       paddingleft: 10,
       paddingright: 10,
       add_classes: true,
+      selectTypes: ['note', 'dynamicDecoration'],
       clickListener: (abcelem: any, _tuneNumber: number, classes: string, analysis: any) => {
         noteClickedRef.current = true;
         // A click on a note while a preview is showing discards the preview
@@ -236,25 +370,52 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
           clearSelection();
           return;
         }
-        if (!abcelem || abcelem.el_type !== 'note') return;
-        if (typeof abcelem.startChar !== 'number' || typeof abcelem.endChar !== 'number') return;
-        const snippet = abcContentRef.current.slice(abcelem.startChar, abcelem.endChar);
+        if (!abcelem) return;
+        // A click on a rendered dynamic marking ("pp" under the staff):
+        // resolve it to its note through the parsed tune (the marking
+        // itself carries no character range).
+        let startChar: number | undefined;
+        let endChar: number | undefined;
+        // A dynamic marking has no pitches of its own; the resolved note does.
+        let resolvedPitches: string | null = null;
+        if (abcelem.el_type === 'dynamicDecoration') {
+          const resolved = resolveNoteForDynamic(
+            abcContentRef.current,
+            analysis,
+            typeof abcelem.decoration === 'string' ? abcelem.decoration : '',
+          );
+          if (!resolved) return;
+          startChar = resolved.startChar;
+          endChar = resolved.endChar;
+          resolvedPitches = resolved.pitchNames;
+        } else if (abcelem.el_type === 'note') {
+          startChar = abcelem.startChar;
+          endChar = abcelem.endChar;
+        } else {
+          return;
+        }
+        if (typeof startChar !== 'number' || typeof endChar !== 'number') return;
+        const snippet = abcContentRef.current.slice(startChar, endChar);
         // Split the labels and marks off the note token: the box edits the
         // note only, and the rest is carried through on Confirm. If the
         // range cannot be split, fall back to the whole snippet as before.
         const split = splitAnnotatedNote(snippet);
         const noteToken = split ? split.note : snippet;
+        const { dynamic } = extractDynamic(split ? split.prefix : '');
         const pitchNames =
-          abcelem.pitches && abcelem.pitches.length > 0
+          resolvedPitches ??
+          (abcelem.pitches && abcelem.pitches.length > 0
             ? abcelem.pitches.map((p: any) => p.name).join(' ')
-            : 'rest';
+            : 'rest');
         const next: SelectedNote = {
-          startChar: abcelem.startChar,
-          endChar: abcelem.endChar,
+          startChar,
+          endChar,
           snippet,
           prefix: split ? split.prefix : '',
           noteToken,
           suffix: split ? split.suffix : '',
+          dynamic,
+          decorations: keptDecorations(split ? split.prefix : ''),
           pitchNames,
           measure:
             analysis && typeof analysis.measure === 'number'
@@ -284,6 +445,8 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
         setDraftValid(NOTE_SNIPPET_RE.test(noteToken));
         setDraftError(null);
         setPreviewAbc(null);
+        setDraftDynamic(dynamic);
+        setRemovedMarks([]);
       },
     });
     // Re-rendering rebuilds the SVG, so re-apply the highlight by class.
@@ -330,35 +493,98 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
 
   useEffect(() => () => window.clearTimeout(previewTimerRef.current), []);
 
-  const handleDraftChange = (value: string) => {
-    setDraft(value);
+  // One place where a draft becomes a preview (or an error): the note field,
+  // the Loudness list and the decoration × buttons all come through here.
+  // `value` is the note field as typed; `dynamic` the chosen loudness;
+  // `removed` the decorations taken out. A dynamic typed inside the note
+  // field (!ff!A,,2, or !ff! alone) wins over the list.
+  const recomputeDraft = (value: string, dynamic: string | null, removed: string[]) => {
     if (!selection) return;
     const text = value.trim();
     window.clearTimeout(previewTimerRef.current);
-    // Unchanged: the note token as opened, or the full text as written.
-    if (text === selection.noteToken || text === selection.snippet) {
-      setDraftNote(selection.noteToken);
+    // A run of Fs ("ff", "fff") reads as F notes in ABC, not a loudness —
+    // and confirming it would keep only the first F. Reject it and point
+    // at the Loudness list or the !ff! form.
+    if (/^f{2,}$/i.test(text)) {
+      setDraftNote('');
+      setDraftValid(false);
+      setDraftError(
+        `"${text}" on its own reads as ${text.length} F notes, not a loudness — pick it in the Loudness list, or type !${text.toLowerCase()}!.`,
+      );
+      setPreviewAbc(null);
+      return;
+    }
+    // A dynamic on its own ("!ff!") changes only the loudness; the note stays.
+    const aloneDynamic = /^!([A-Za-z]+)!$/.exec(text);
+    if (aloneDynamic) {
+      const name = aloneDynamic[1].toLowerCase();
+      if ((DYNAMICS as readonly string[]).includes(name)) {
+        setDraftNote(selection.noteToken);
+        setDraftDynamic(name);
+        setDraftValid(true);
+        setDraftError(null);
+        const candidate = buildCandidate(abcContent, selection, selection.noteToken, name, removed);
+        if (candidate === abcContent && removed.length === 0) {
+          setPreviewAbc(null);
+          return;
+        }
+        if (!isValidAbc(candidate)) {
+          setDraftNote('');
+          setDraftValid(false);
+          setDraftError('That change would break the tune, so it was not previewed.');
+          setPreviewAbc(null);
+          return;
+        }
+        previewTimerRef.current = window.setTimeout(() => {
+          setPreviewAbc(candidate);
+        }, 200);
+        return;
+      }
+      setDraftNote('');
+      setDraftValid(false);
+      setDraftError(
+        (KNOWN_DECORATIONS as readonly string[]).includes(name)
+          ? `"!${aloneDynamic[1]}!" is a mark, not a loudness — marks stay with the note; tap × next to one to remove it.`
+          : `"!${aloneDynamic[1]}!" is not a loudness abcjs knows — loudnesses are ${DYNAMICS.join(', ')}.`,
+      );
+      setPreviewAbc(null);
+      return;
+    }
+    // Only the note token inside the typed text is used, and a dynamic typed
+    // with it (!ff!A,,2) is taken as the loudness: a reader may type a bare
+    // note (B2) or paste the full annotated text, and in both cases the
+    // labels and marks around it are the stored ones, kept untouched —
+    // except a typed dynamic, which replaces the stored one.
+    const parsed = splitAnnotatedNote(text);
+    const newNote = parsed ? parsed.note : null;
+    const typedDynamic = parsed ? extractDynamic(parsed.prefix).dynamic : null;
+    const effectiveDynamic = typedDynamic ?? dynamic;
+    if (typedDynamic !== null) setDraftDynamic(typedDynamic);
+    if (!newNote || !NOTE_SNIPPET_RE.test(newNote)) {
+      // Guard: rejected, the score stays as before.
+      const lower = text.toLowerCase();
+      setDraftNote('');
+      setDraftValid(false);
+      setDraftError(
+        (DYNAMICS as readonly string[]).includes(lower)
+          ? `"${text}" is a loudness, not a note — pick it in the Loudness list, or type !${lower}!.`
+          : 'Not a valid ABC note (try a letter A–G with an optional duration, e.g. E2, or a chord like [CEG]).',
+      );
+      setPreviewAbc(null);
+      return;
+    }
+    if (
+      newNote === selection.noteToken &&
+      effectiveDynamic === selection.dynamic &&
+      removed.length === 0
+    ) {
+      setDraftNote(newNote);
       setDraftValid(true);
       setDraftError(null);
       setPreviewAbc(null);
       return;
     }
-    // Only the note token inside the typed text is used: a reader may type
-    // a bare note (B2) or paste the full annotated text, and in both cases
-    // the labels and marks around it are the stored ones, kept untouched.
-    const parsed = splitAnnotatedNote(text);
-    const newNote = parsed ? parsed.note : null;
-    if (!newNote || !NOTE_SNIPPET_RE.test(newNote)) {
-      // Guard: rejected, the score stays as before.
-      setDraftNote('');
-      setDraftValid(false);
-      setDraftError(
-        'Not a valid ABC note (try a letter A–G with an optional duration, e.g. E2, or a chord like [CEG]).',
-      );
-      setPreviewAbc(null);
-      return;
-    }
-    const candidate = buildCandidate(abcContent, selection, newNote);
+    const candidate = buildCandidate(abcContent, selection, newNote, effectiveDynamic, removed);
     if (!isValidAbc(candidate)) {
       setDraftNote('');
       setDraftValid(false);
@@ -374,9 +600,25 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
     }, 200);
   };
 
+  const handleDraftChange = (value: string) => {
+    setDraft(value);
+    recomputeDraft(value, draftDynamic, removedMarks);
+  };
+
+  const handleDynamicChange = (value: string | null) => {
+    setDraftDynamic(value);
+    recomputeDraft(draft, value, removedMarks);
+  };
+
+  const handleRemoveMark = (mark: string) => {
+    const next = [...removedMarks, mark];
+    setRemovedMarks(next);
+    recomputeDraft(draft, draftDynamic, next);
+  };
+
   const handleConfirm = () => {
     if (!selection || !draftValid || !draftNote) return;
-    const candidate = buildCandidate(abcContent, selection, draftNote);
+    const candidate = buildCandidate(abcContent, selection, draftNote, draftDynamic, removedMarks);
     if (!isValidAbc(candidate)) {
       setDraftError('That change would break the tune, so it was not applied.');
       return;
@@ -430,19 +672,60 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
               <p className="text-sm text-gray-300">
                 Note <span className="font-mono text-aureon-green">{selection.noteToken}</span>
                 {' · '}pitch {selection.pitchNames}
+                {selection.dynamic && ` · loudness ${selection.dynamic}`}
                 {selection.measure !== null && ` · measure ${selection.measure}`}
                 {selection.voice !== null && ` · voice ${selection.voice}`}
               </p>
-              {(selection.prefix.trim() || selection.suffix.trim()) && (
+              {(extractDynamic(selection.prefix).rest.trim() || selection.suffix.trim()) && (
                 <p className="mt-1 text-xs text-gray-400">
                   Kept with this note:{' '}
                   <span className="font-mono text-gray-300">
-                    {selection.prefix}
+                    {extractDynamic(selection.prefix).rest}
                     {selection.suffix}
                   </span>{' '}
                   — changing the note never deletes it.
                 </p>
               )}
+              {selection.decorations.filter((m) => !removedMarks.includes(m)).length > 0 && (
+                <p className="mt-1 text-xs text-gray-400">
+                  Marks on this note — tap × to remove one:{' '}
+                  {selection.decorations
+                    .filter((m) => !removedMarks.includes(m))
+                    .map((m) => (
+                      <span
+                        key={m}
+                        className="mr-1 inline-flex items-center gap-0.5 rounded border border-portal-border bg-gray-800 px-1 py-0.5 font-mono text-gray-300"
+                      >
+                        {m}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMark(m)}
+                          aria-label={`Remove ${m} from this note`}
+                          className="text-gray-400 hover:text-red-400"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                </p>
+              )}
+              <label className="mt-2 block text-xs text-gray-400">
+                Loudness{' '}
+                <select
+                  data-testid="dynamic-select"
+                  value={draftDynamic ?? ''}
+                  onChange={(e) => handleDynamicChange(e.target.value || null)}
+                  aria-label="Loudness for the selected note"
+                  className="ml-1 bg-gray-800 border border-portal-border rounded-md p-1 font-mono text-sm text-aureon-green outline-none"
+                >
+                  <option value="">None</option>
+                  {DYNAMICS.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <input
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
@@ -453,7 +736,7 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
               {draftError && (
                 <p className="mt-1 text-xs text-red-400">{draftError}</p>
               )}
-              {previewAbc !== null && !draftError && (
+              {previewAbc !== null && previewAbc !== abcContent && !draftError && (
                 <p className="mt-1 text-xs text-aureon-green">
                   Previewing in the score above — Confirm to keep it.
                 </p>
@@ -461,7 +744,13 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
               <div className="mt-2 flex gap-2">
                 <button
                   onClick={handleConfirm}
-                  disabled={!draftValid || !draftNote || draftNote === selection.noteToken}
+                  disabled={
+                    !draftValid ||
+                    !draftNote ||
+                    (draftNote === selection.noteToken &&
+                      draftDynamic === selection.dynamic &&
+                      removedMarks.length === 0)
+                  }
                   className="px-3 py-1.5 bg-aureon-green text-gray-900 font-semibold rounded-lg shadow-md hover:bg-aureon-green/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Confirm

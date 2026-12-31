@@ -137,7 +137,7 @@ const browser = await chromium.launch({
   await page.screenshot({ path: `${out}/03-am-add9-applied.png` });
 
   // --- the low A with !pp!, Piano main gauche, voice 4 ---
-  const ppText = await clickAnnotated(page, "!pp!", /voice 4/);
+  const ppText = await clickAnnotated(page, "loudness pp", /voice 4/);
   check("!pp! note click opens the edit box", ppText.length > 0, ppText.slice(0, 160));
   const ppError = await page.getByText("Not a valid ABC note").isVisible().catch(() => false);
   check("!pp! box opens with NO error", !ppError);
