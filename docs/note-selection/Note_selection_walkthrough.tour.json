@@ -1,0 +1,49 @@
+{
+  "settings": {
+    "namespace": "",
+    "name": "Note selection walkthrough",
+    "notes": "Prototype 2026-12-30, branch note-selection-261230: click a note, see the box, type a change, preview it, confirm it.",
+    "author": "Sugi"
+  },
+  "steps": [
+    {
+      "say": "Nothing is selected yet. The score shows exactly what is in the ABC source.",
+      "focus": "state:Idle",
+      "title": "Before you click",
+      "doc": "note-selection.smdf.json"
+    },
+    {
+      "say": "Click any note in the score. It lights up and the edit box opens with that note's ABC snippet, pitch, measure and voice.",
+      "focus": "state:NoteSelected",
+      "title": "Click a note",
+      "doc": "note-selection.smdf.json"
+    },
+    {
+      "say": "Type in the box. The snippet must stay a well-formed ABC note, or the change is refused and the score stays as before.",
+      "focus": "state:Editing",
+      "title": "Type a change",
+      "doc": "note-selection.smdf.json"
+    },
+    {
+      "say": "A valid change re-renders the notation at once, so you see the new note before anything is saved.",
+      "focus": "state:Preview",
+      "title": "Preview it",
+      "doc": "note-selection.smdf.json"
+    },
+    {
+      "say": "Confirm writes the change into the ABC source. Cancel, Escape, or clicking empty space drops the draft and the score goes back to how it was.",
+      "focus": "state:Applied",
+      "title": "Confirm it",
+      "doc": "note-selection.smdf.json"
+    },
+    {
+      "say": "Cancel, Escape or an empty click drops the draft. A previewed change reverts to the untouched score.",
+      "spotlight": [
+        "state:Cancelled",
+        "state:Reverted"
+      ],
+      "title": "Or walk away",
+      "doc": "note-selection.smdf.json"
+    }
+  ]
+}

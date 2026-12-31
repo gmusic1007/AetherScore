@@ -18,3 +18,14 @@
     background-position: 350% 50%, 350% 50%;
   }
 }
+
+/* Note-selection prototype (branch note-selection-261230): the clicked note
+   lights up in aureon green until it is confirmed, cancelled or deselected. */
+.abcjs-note-selected {
+  filter: drop-shadow(0 0 4px rgba(0, 255, 194, 0.9));
+}
+.abcjs-note-selected path,
+.abcjs-note-selected ellipse {
+  fill: #00ffc2 !important;
+  stroke: #00ffc2 !important;
+}

@@ -1,0 +1,17 @@
+{
+  "settings": {
+    "namespace": "AetherScore",
+    "name": "NoteSelection"
+  },
+  "members": [
+    {
+      "path": "note-selection.smdf.json"
+    }
+  ],
+  "actors": [
+    {
+      "name": "Musician",
+      "kind": "person"
+    }
+  ]
+}
