@@ -18,13 +18,19 @@ interface PartEditorProps {
 // One note selected at a time. A typed change must parse as valid ABC or it
 // is rejected and the score stays as before. Confirm writes the change into
 // the ABC source; Cancel / Esc / clicking empty space reverts and deselects.
+// Fix 2026-12-30: a note's labels and marks (chord symbols, dynamics) are
+// split off the note token on selection and carried through untouched, so
+// changing a note can never delete them. The box edits the note only.
 // The existing editor, capsule and shelf behaviour is untouched.
 // ---------------------------------------------------------------------------
 
 interface SelectedNote {
   startChar: number;
   endChar: number;
-  snippet: string; // original ABC text of the note
+  snippet: string; // original ABC text of the note, labels and marks included
+  prefix: string; // labels and marks in front of the note, e.g. "Am(add9)" !mp!
+  noteToken: string; // the note itself, e.g. A2 — the only part the reader edits
+  suffix: string; // anything after the note, e.g. > or ) — kept verbatim
   pitchNames: string; // e.g. "E" or "C E G" for a chord, "rest" for a rest
   measure: number | null; // 1-based, as shown to the reader
   voice: number | null; // 1-based, as shown to the reader
@@ -36,6 +42,49 @@ const NOTE_TOKEN = String.raw`[_=^]{0,2}[A-Ga-gz][',]*${DURATION}`;
 const CHORD_TOKEN = String.raw`\[(?:[_=^]{0,2}[A-Ga-gz][',]*\s*)+\]${DURATION}`;
 // One ABC note, chord or rest, optionally tied: ^C2, _B, =E, C, D2, z8, [CEG]2, C-
 const NOTE_SNIPPET_RE = new RegExp(`^(?:${NOTE_TOKEN}|${CHORD_TOKEN})-?$`);
+
+// --- Fix (2026-12-30): keep the labels and marks. --------------------------
+// abcjs reports a clicked note's character range WITH the annotations and
+// dynamics that sit in front of it, e.g. "^A""Am(add9)""^i(add9)"!mp!A2.
+// The validator above only accepts a bare note, so the box used to open
+// already invalid, and Confirming after deleting the labels rewrote the
+// whole range and lost them for good. So split the range into three parts:
+// the labels/marks before the note, the note token itself, and anything
+// after it. Only the note token is edited and validated; the other two
+// parts are carried through untouched on every preview and Confirm.
+// Prefix tokens that can sit in front of a note in ABC: "text" annotations
+// (chord symbols included), !decoration! marks, slur marks, staccato,
+// roll, trill, fermata, bows, {grace} notes, and inline fields [Q:...].
+// abcjs can also report a range that starts or ends on a space, so the
+// surrounding whitespace is carried as part of the prefix / suffix.
+const PREFIX_TOKEN_RE = /^(?:"[^"]*"|![^!]*!|\{[^}]*\}|\[[A-Za-z]:[^\]]*\]|[().~THuv])/;
+const NOTE_OR_CHORD_RE = new RegExp(`^(?:${NOTE_TOKEN}|${CHORD_TOKEN})-?`);
+
+interface SplitNote {
+  prefix: string;
+  note: string;
+  suffix: string;
+}
+
+function splitAnnotatedNote(snippet: string): SplitNote | null {
+  const leading = /^\s*/.exec(snippet)?.[0] ?? '';
+  const trailing = /\s*$/.exec(snippet)?.[0] ?? '';
+  const core = snippet.slice(leading.length, snippet.length - trailing.length);
+  let rest = core;
+  let prefix = '';
+  let m: RegExpExecArray | null;
+  while ((m = PREFIX_TOKEN_RE.exec(rest))) {
+    prefix += m[0];
+    rest = rest.slice(m[0].length);
+  }
+  const noteMatch = NOTE_OR_CHORD_RE.exec(rest);
+  if (!noteMatch) return null;
+  return {
+    prefix: leading + prefix,
+    note: noteMatch[0],
+    suffix: rest.slice(noteMatch[0].length) + trailing,
+  };
+}
 
 // The whole tune must still parse to at least one staff line after the edit.
 // (abcjs parseOnly is lenient about stray tokens, so the snippet regex above
@@ -52,12 +101,20 @@ function isValidAbc(abc: string): boolean {
   }
 }
 
+// Rebuild the tune with only the note token replaced: the labels and
+// marks around it (sel.prefix / sel.suffix) are carried through verbatim.
 function buildCandidate(
   abc: string,
   sel: SelectedNote,
-  snippet: string,
+  newNote: string,
 ): string {
-  return abc.slice(0, sel.startChar) + snippet + abc.slice(sel.endChar);
+  return (
+    abc.slice(0, sel.startChar) +
+    sel.prefix +
+    newNote +
+    sel.suffix +
+    abc.slice(sel.endChar)
+  );
 }
 
 // 🎸 JamAI: This is the jam space! The left side is your sheet music, the right is the live band.
@@ -74,6 +131,7 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
   // --- note selection state (machine: NoteSelected / Editing / Preview) ---
   const [selection, setSelection] = useState<SelectedNote | null>(null);
   const [draft, setDraft] = useState('');
+  const [draftNote, setDraftNote] = useState(''); // note token parsed out of the draft
   const [draftValid, setDraftValid] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const [previewAbc, setPreviewAbc] = useState<string | null>(null);
@@ -112,6 +170,7 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
     selectionRef.current = null;
     setSelection(null);
     setDraft('');
+    setDraftNote('');
     setDraftValid(false);
     setDraftError(null);
     setPreviewAbc(null);
@@ -180,6 +239,11 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
         if (!abcelem || abcelem.el_type !== 'note') return;
         if (typeof abcelem.startChar !== 'number' || typeof abcelem.endChar !== 'number') return;
         const snippet = abcContentRef.current.slice(abcelem.startChar, abcelem.endChar);
+        // Split the labels and marks off the note token: the box edits the
+        // note only, and the rest is carried through on Confirm. If the
+        // range cannot be split, fall back to the whole snippet as before.
+        const split = splitAnnotatedNote(snippet);
+        const noteToken = split ? split.note : snippet;
         const pitchNames =
           abcelem.pitches && abcelem.pitches.length > 0
             ? abcelem.pitches.map((p: any) => p.name).join(' ')
@@ -188,6 +252,9 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
           startChar: abcelem.startChar,
           endChar: abcelem.endChar,
           snippet,
+          prefix: split ? split.prefix : '',
+          noteToken,
+          suffix: split ? split.suffix : '',
           pitchNames,
           measure:
             analysis && typeof analysis.measure === 'number'
@@ -210,8 +277,11 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
         }
         selectionRef.current = next;
         setSelection(next);
-        setDraft(snippet);
-        setDraftValid(true);
+        // The box opens on the note token only, so it is valid from the
+        // start and Confirm is enabled at once.
+        setDraft(noteToken);
+        setDraftNote(noteToken);
+        setDraftValid(NOTE_SNIPPET_RE.test(noteToken));
         setDraftError(null);
         setPreviewAbc(null);
       },
@@ -265,14 +335,22 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
     if (!selection) return;
     const text = value.trim();
     window.clearTimeout(previewTimerRef.current);
-    if (text === selection.snippet) {
+    // Unchanged: the note token as opened, or the full text as written.
+    if (text === selection.noteToken || text === selection.snippet) {
+      setDraftNote(selection.noteToken);
       setDraftValid(true);
       setDraftError(null);
       setPreviewAbc(null);
       return;
     }
-    if (!NOTE_SNIPPET_RE.test(text)) {
+    // Only the note token inside the typed text is used: a reader may type
+    // a bare note (B2) or paste the full annotated text, and in both cases
+    // the labels and marks around it are the stored ones, kept untouched.
+    const parsed = splitAnnotatedNote(text);
+    const newNote = parsed ? parsed.note : null;
+    if (!newNote || !NOTE_SNIPPET_RE.test(newNote)) {
       // Guard: rejected, the score stays as before.
+      setDraftNote('');
       setDraftValid(false);
       setDraftError(
         'Not a valid ABC note (try a letter A–G with an optional duration, e.g. E2, or a chord like [CEG]).',
@@ -280,13 +358,15 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
       setPreviewAbc(null);
       return;
     }
-    const candidate = buildCandidate(abcContent, selection, text);
+    const candidate = buildCandidate(abcContent, selection, newNote);
     if (!isValidAbc(candidate)) {
+      setDraftNote('');
       setDraftValid(false);
       setDraftError('That change would break the tune, so it was not previewed.');
       setPreviewAbc(null);
       return;
     }
+    setDraftNote(newNote);
     setDraftValid(true);
     setDraftError(null);
     previewTimerRef.current = window.setTimeout(() => {
@@ -295,12 +375,8 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
   };
 
   const handleConfirm = () => {
-    if (!selection || !draftValid) return;
-    const candidate = buildCandidate(
-      abcContent,
-      selection,
-      draft.trim(),
-    );
+    if (!selection || !draftValid || !draftNote) return;
+    const candidate = buildCandidate(abcContent, selection, draftNote);
     if (!isValidAbc(candidate)) {
       setDraftError('That change would break the tune, so it was not applied.');
       return;
@@ -326,8 +402,8 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
-      <div className="flex flex-col h-[70vh]">
+    <div className="grid grid-cols-1 md:grid-cols-5 gap-6 h-full">
+      <div className="flex flex-col h-[70vh] md:col-span-2">
         <h3 className="text-lg font-semibold mb-2 text-gray-300">ABC Scribe</h3>
         <textarea
           value={abcContent}
@@ -337,14 +413,14 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
         />
       </div>
 
-      <div className="flex flex-col gap-6 h-[70vh]">
+      <div className="flex flex-col gap-6 h-[70vh] md:col-span-3">
         <div>
           <h3 className="text-lg font-semibold mb-2 text-gray-300">Live Notation</h3>
           <div
             ref={notationRef}
             data-testid="live-notation"
             onClick={handleNotationClick}
-            className="bg-gray-900/80 border border-portal-border rounded-md p-4 overflow-auto max-h-[25vh]"
+            className="bg-gray-900/80 border border-portal-border rounded-md p-4 overflow-auto max-h-[40vh]"
           ></div>
           {selection && (
             <div
@@ -352,15 +428,25 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
               className="mt-3 rounded-md border border-aureon-green/60 bg-gray-900 p-3"
             >
               <p className="text-sm text-gray-300">
-                Note <span className="font-mono text-aureon-green">{selection.snippet}</span>
+                Note <span className="font-mono text-aureon-green">{selection.noteToken}</span>
                 {' · '}pitch {selection.pitchNames}
                 {selection.measure !== null && ` · measure ${selection.measure}`}
                 {selection.voice !== null && ` · voice ${selection.voice}`}
               </p>
+              {(selection.prefix.trim() || selection.suffix.trim()) && (
+                <p className="mt-1 text-xs text-gray-400">
+                  Kept with this note:{' '}
+                  <span className="font-mono text-gray-300">
+                    {selection.prefix}
+                    {selection.suffix}
+                  </span>{' '}
+                  — changing the note never deletes it.
+                </p>
+              )}
               <input
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
-                aria-label="ABC snippet for the selected note"
+                aria-label="New note for the selected note (labels and marks are kept)"
                 className="mt-2 w-full bg-gray-800 border border-portal-border rounded-md p-2 font-mono text-sm text-aureon-green outline-none focus:ring-2 focus:ring-aureon-green"
                 spellCheck={false}
               />
@@ -375,7 +461,7 @@ const PartEditor: React.FC<PartEditorProps> = ({ part, capsuleId }) => {
               <div className="mt-2 flex gap-2">
                 <button
                   onClick={handleConfirm}
-                  disabled={!draftValid || draft.trim() === selection.snippet}
+                  disabled={!draftValid || !draftNote || draftNote === selection.noteToken}
                   className="px-3 py-1.5 bg-aureon-green text-gray-900 font-semibold rounded-lg shadow-md hover:bg-aureon-green/80 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Confirm

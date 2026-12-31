@@ -63,8 +63,33 @@ Nothing here is deployed and nothing is merged.
   localStorage, empty-space deselect, and clicking a note after Confirm
   reads the new source. Tested on the app's own seed capsule only; no
   composition file was added to the repo.
+- Fix verified 2026-12-30 (same headless setup, Berceuse pour Jericho):
+  20/20 checks in `test-note-selection-fix.mjs` — the Am(add9) note and
+  the !pp! low A open with no error, the labels and dynamics survive
+  Confirm (the line reads `"^A""Am(add9)""^i(add9)"!mp!B2` after the
+  change), invalid input is still rejected, desktop and iPhone size.
+  The 14/14 seed-capsule checks still pass after the fix. One deliberate
+  behaviour kept from the first version: Confirm stays grey while nothing
+  changed (a no-op confirm would only close the box); it turns green the
+  moment the note is typed.
+- Remaining cosmetic quirk: the very long Berceuse subtitle line is wider
+  than the notation panel, so its tail is clipped; the staff itself fits
+  with no horizontal scrollbar.
 
-## Open
+## Fix — labels and marks are kept (2026-12-30, after Gérico tried Berceuse)
+
+A note's character range in abcjs includes the annotations and dynamics in
+front of it, e.g. `"^A""Am(add9)""^i(add9)"!mp!A2`, but the validator only
+accepted a bare note, so the box opened already invalid and Confirm stayed
+grey — and deleting the labels to make it work deleted them from the piece
+for good. Now the range is split into labels/marks, note token, and suffix;
+the box edits the note token only and shows the kept labels underneath, and
+every preview and Confirm carries the labels and marks through untouched.
+The layout was widened too: the notation column is now 3/5 of the width
+(ABC 2/5) and taller, so the score is no longer cut off at the right edge.
+
+- `test-note-selection-fix.mjs` — headless-Chrome test for the fix: the
+  Am(add9) note and the !pp! low A on Berceuse, desktop and iPhone size.
 
 - Try it with a real piece (Berceuse pour Jericho, EA Faille temporelle)
   from the disk capsules — not done here, needs a go-ahead to load a
