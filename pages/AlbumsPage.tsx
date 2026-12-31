@@ -19,6 +19,12 @@ const AlbumsPage: React.FC = () => {
           </ul>
         </section>
       ))}
+      {valeur && (
+        <section className="documents">
+          <h2>Expérimentation</h2>
+          <p><a href="/jamai/melody/">Les mélodies de JamAI</a>, écrites au fil des séances.</p>
+        </section>
+      )}
       {!!valeur?.documents.length && (
         <section className="documents">
           <h2>À imprimer aussi</h2>

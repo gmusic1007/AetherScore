@@ -57,6 +57,7 @@ h1 { font: 700 clamp(2.4rem, 9vw, 4.6rem)/1 var(--titre); letter-spacing: -.02em
 .emporter a { font: 700 1.15rem/1 var(--titre); padding: 1rem 0 .85rem; }
 
 .documents { margin-top: clamp(2.2rem, 6vw, 3.4rem); }
+.documents p { margin: .6rem 0 0; }
 .documents ul { margin: .6rem 0 0; padding-left: 1.1rem; }
 
 .pied { margin-top: 4rem; padding-bottom: 2.5rem; }

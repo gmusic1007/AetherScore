@@ -7,7 +7,7 @@ const Cadre: React.FC<{ titre: string; children: React.ReactNode }> = ({ titre, 
     <>
       <main>{children}</main>
       <footer className="pied">
-        <p>Les sons sont des rendus de synthèse, faits à partir des notes écrites. Les autres mélodies de JamAI sont sur la <a href="/jamai/melody/">page des mélodies</a>.</p>
+        <p>Les sons sont des rendus de synthèse, faits à partir des notes écrites.</p>
       </footer>
     </>
   );
